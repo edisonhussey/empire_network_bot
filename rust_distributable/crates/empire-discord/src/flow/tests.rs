@@ -62,7 +62,10 @@ impl Control for Fake {
     async fn stop_attack_bot(&self, account_id: &str) -> ControlResult<()> {
         let mut state = self.0.lock().unwrap();
         state.stops.push(account_id.into());
-        state.accounts.get_mut(account_id).unwrap().2 = false;
+        // Stop logs out: the session ends with the bot.
+        let entry = state.accounts.get_mut(account_id).unwrap();
+        entry.0 = Connection::Offline;
+        entry.2 = false;
         Ok(())
     }
 }
@@ -208,7 +211,8 @@ async fn start_signs_in_with_the_stored_password_then_only_stop_is_offered() {
     assert_eq!(h.flow.control.0.lock().unwrap().starts, [("ventrilo".into(), 2, Some("pw".into()))]);
 
     let stopped = panel(h.flow.handle(&owner(), press(Action::Stop { account_id: "ventrilo".into() })).await);
-    assert!(stopped.content.contains("stopped"));
+    assert!(stopped.content.contains("stopped and the account logged out"), "{}", stopped.content);
+    assert!(stopped.content.contains("signed out"), "the panel shows the account signed out: {}", stopped.content);
     assert!(actions(&stopped).contains(&Action::Start { account_id: "ventrilo".into(), bot_id: 2 }));
 }
 

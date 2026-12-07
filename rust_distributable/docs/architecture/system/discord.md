@@ -24,7 +24,7 @@ Discord ──gateway (one shard, no intents)──► crates/empire-discord ─
 * **`crates/empire-daemon/src/discord.rs`** implements `Control` with the functions the window's buttons use, so no rule
   is duplicated: sign-in is `initialize_account` with `keep_stored_map` (the database is the map: no window is read again except the one `gaa` the login needs, and no tower is pruned) and the 50-field radius in every kingdom ([problem 55](../../problems/55.md)), Start runs
   `plans::require_plans`, `plans::require_ready_account` and `plans::reset_safety_for_manual_start` (shared with the
-  Control Panel's Start) and then `subscribe_account_mode(.., running = true)`; Stop is `stop_account_mode`. Both write
+  Control Panel's Start) and then `subscribe_account_mode(.., running = true)`; Stop is `stop_account_mode` followed by `direct_disconnect` (the window's Log out). Both write
   an event (`discord.start`, `discord.stop`) to the account's log.
 * The daemon starts the bot from `serve()` only when it is configured; otherwise nothing changes.
 
@@ -44,7 +44,7 @@ framework whose prefix commands, cache and context types this bot never uses.
 | Link form (modal) | Set up / Add account | Username, Password |
 | Found account | the username matches an initialised account (account id or in-game name, any case) | **Confirm**, Cancel |
 | Account, bot off | a linked account whose attack bot is off | account dropdown (2+ accounts), bot dropdown (2+ bots), **Start &lt;bot&gt;**, Add account |
-| Account, bot on | the attack bot is running and the account has a session (after a service restart a bot left "running" shows as off) | account dropdown (2+ accounts), **Stop attack bot** only |
+| Account, bot on | the attack bot is running and the account has a session (after a service restart a bot left "running" shows as off) | account dropdown (2+ accounts), **Stop and log out** only |
 | Refused | the presser is not allowed | nothing |
 
 * **Setup** uses a modal, not chat messages, so the password is never posted in a channel and there is no message to
@@ -53,7 +53,7 @@ framework whose prefix commands, cache and context types this bot never uses.
   a signed-out or failed one is signed in with the stored password first, then waited for (up to 3 minutes, only a
   `Failed` phase ends the wait early because the supervisor retries a dropped socket). The panel shows "Starting…"
   meanwhile (deferred response, then edits: Discord allows 15 minutes).
-* **Stop** switches only the attack bot off; the connection and other bots stay as they are.
+* **Stop** switches the attack bot off **and logs the account out**, exactly as the window's Log out: the session ends and is not reconnected, and the account's other bots go off with it. The next Start signs in again from the Keychain.
 * A double press is ignored while a start or stop for the same account is under way.
 * Ids are stateless (`oa:start:<account>:<bot>`), so a panel posted before a restart still works. The only state in
   memory is the password between the modal and Confirm, per Discord user, forgotten after 10 minutes.

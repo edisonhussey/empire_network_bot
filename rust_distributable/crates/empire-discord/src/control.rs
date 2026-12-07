@@ -129,7 +129,7 @@ pub trait Control: Send + Sync + 'static {
         password: Option<Secret>,
     ) -> impl Future<Output = ControlResult<()>> + Send;
 
-    /// Switch the account's attack bot off. The connection stays up.
+    /// Switch the account's attack bot off and log the account out (its session ends).
     fn stop_attack_bot(&self, account_id: &str) -> impl Future<Output = ControlResult<()>> + Send;
 }
 

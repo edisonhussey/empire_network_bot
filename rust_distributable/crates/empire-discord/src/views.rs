@@ -244,7 +244,7 @@ pub fn account_panel(view: &AccountView<'_>) -> Panel {
         lines.push(format!("Attack bot **{}** is running.", bot_name(running)));
         components.push(row(vec![button(
             &Action::Stop { account_id: view.account_id.to_owned() },
-            "Stop attack bot",
+            "Stop and log out",
             ButtonStyle::Danger,
         )]));
         return Panel { content: lines.join("\n"), components };

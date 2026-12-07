@@ -8,13 +8,13 @@
 
 use std::time::Duration;
 
-use axum::{Json, extract::State};
+use axum::{Json, extract::{Query, State}};
 use empire_core::session::SessionPhase;
 use empire_core::store::canonical_account_id;
 use empire_discord::{AccountInfo, AccountStatus, BotInfo, Connection, Control, ControlError, ControlResult, Secret};
 
 use crate::direct::{DirectStatus, GameServer, InitializeAccountRequest, trusted_server_name};
-use crate::{ApiError, AppState, now_ms, plans};
+use crate::{AccountQuery, ApiError, AppState, now_ms, plans};
 
 /// How long Start waits for a sign-in to reach "ready" (a normal login takes 10 to 40 s).
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(180);
@@ -202,14 +202,20 @@ impl Control for DaemonControl {
         Ok(())
     }
 
+    /// Stop means stop and log out: the account's session ends exactly as the window's Log out
+    /// ends it (`direct_disconnect`: every bot of the account off, the session removed, never
+    /// reconnected). The next Start signs in again from the Keychain.
     async fn stop_attack_bot(&self, account_id: &str) -> ControlResult<()> {
         let account_id = canonical_account_id(account_id);
         self.state.store.stop_account_mode(&account_id, now_ms()).await.map_err(storage)?;
         let _ = self
             .state
             .store
-            .record_event(&account_id, "discord.stop", "attack bot stopped from Discord", now_ms())
+            .record_event(&account_id, "discord.stop", "attack bot stopped and logged out from Discord", now_ms())
             .await;
+        crate::direct_disconnect(State(self.state.clone()), Query(AccountQuery { account_id: Some(account_id) }))
+            .await
+            .map_err(refused)?;
         Ok(())
     }
 }

@@ -100,7 +100,7 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
         let Input::Component { custom_id, .. } = input else { return None };
         match Action::decode(custom_id)? {
             Action::Start { .. } => Some("Starting the attack bot (signing in first if needed, this can take a minute)…"),
-            Action::Stop { .. } => Some("Stopping the attack bot…"),
+            Action::Stop { .. } => Some("Stopping the attack bot and logging out…"),
             Action::Confirm => Some("Saving…"),
             _ => None,
         }
@@ -252,7 +252,7 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
             return self.account_panel(account_id, None, Some("A start or stop is already under way.")).await;
         };
         let notice = match self.control.stop_attack_bot(account_id).await {
-            Ok(()) => "🛑 Attack bot stopped.".to_owned(),
+            Ok(()) => "🛑 Attack bot stopped and the account logged out.".to_owned(),
             Err(error) => format!("❌ Could not stop: {error}"),
         };
         self.account_panel(account_id, None, Some(&notice)).await
