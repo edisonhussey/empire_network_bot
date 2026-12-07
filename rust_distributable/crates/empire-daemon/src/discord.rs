@@ -77,6 +77,8 @@ pub(crate) fn sign_in_request(
         scan_radius: crate::direct::default_scan_radius(),
         kingdom_scans: Vec::new(),
         reuse_existing_map: true,
+        // The database is the truth: no map rescan and no tower pruned at login.
+        keep_stored_map: true,
     })
 }
 
@@ -254,6 +256,7 @@ mod tests {
         assert_eq!(request.scan_radius, 50);
         assert!(request.kingdom_scans.is_empty(), "empty plan = the radius in every kingdom");
         assert!(request.reuse_existing_map);
+        assert!(request.keep_stored_map, "a Discord sign-in never rescans the map or prunes towers");
         let settings = empire_core::session::SessionSettings { map_scan_radius: request.scan_radius, ..Default::default() };
         for kingdom in [0, 1, 2, 3, 4] {
             assert_eq!(settings.kingdom_radius(kingdom), 50, "kingdom {kingdom}");

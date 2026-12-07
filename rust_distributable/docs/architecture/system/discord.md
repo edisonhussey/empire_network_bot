@@ -22,7 +22,7 @@ Discord ──gateway (one shard, no intents)──► crates/empire-discord ─
   `Control` trait in `control.rs`: list accounts, list attack bots, read one account's status, start one attack bot,
   stop it. Creating or editing bots, other bot kinds and everything else are deliberately not on it.
 * **`crates/empire-daemon/src/discord.rs`** implements `Control` with the functions the window's buttons use, so no rule
-  is duplicated: sign-in is `initialize_account` with the stored map and a 50-field radius in every kingdom (as the header's Log in; a radius of 0 would delete the stored towers, [problem 55](../../problems/55.md)), Start runs
+  is duplicated: sign-in is `initialize_account` with `keep_stored_map` (the database is the map: no window is read again except the one `gaa` the login needs, and no tower is pruned) and the 50-field radius in every kingdom ([problem 55](../../problems/55.md)), Start runs
   `plans::require_plans`, `plans::require_ready_account` and `plans::reset_safety_for_manual_start` (shared with the
   Control Panel's Start) and then `subscribe_account_mode(.., running = true)`; Stop is `stop_account_mode`. Both write
   an event (`discord.start`, `discord.stop`) to the account's log.
