@@ -22,7 +22,7 @@ Discord ──gateway (one shard, no intents)──► crates/empire-discord ─
   `Control` trait in `control.rs`: list accounts, list attack bots, read one account's status, start one attack bot,
   stop it. Creating or editing bots, other bot kinds and everything else are deliberately not on it.
 * **`crates/empire-daemon/src/discord.rs`** implements `Control` with the functions the window's buttons use, so no rule
-  is duplicated: sign-in is `initialize_account` with the stored map (as the header's Log in), Start runs
+  is duplicated: sign-in is `initialize_account` with the stored map and a 50-field radius in every kingdom (as the header's Log in; a radius of 0 would delete the stored towers, [problem 55](../../problems/55.md)), Start runs
   `plans::require_plans`, `plans::require_ready_account` and `plans::reset_safety_for_manual_start` (shared with the
   Control Panel's Start) and then `subscribe_account_mode(.., running = true)`; Stop is `stop_account_mode`. Both write
   an event (`discord.start`, `discord.stop`) to the account's log.
@@ -44,7 +44,7 @@ framework whose prefix commands, cache and context types this bot never uses.
 | Link form (modal) | Set up / Add account | Username, Password |
 | Found account | the username matches an initialised account (account id or in-game name, any case) | **Confirm**, Cancel |
 | Account, bot off | a linked account whose attack bot is off | account dropdown (2+ accounts), bot dropdown (2+ bots), **Start &lt;bot&gt;**, Add account |
-| Account, bot on | the attack bot is running | account dropdown (2+ accounts), **Stop attack bot** only |
+| Account, bot on | the attack bot is running and the account has a session (after a service restart a bot left "running" shows as off) | account dropdown (2+ accounts), **Stop attack bot** only |
 | Refused | the presser is not allowed | nothing |
 
 * **Setup** uses a modal, not chat messages, so the password is never posted in a channel and there is no message to

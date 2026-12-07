@@ -56,6 +56,35 @@ pub(crate) fn connection(status: Option<&DirectStatus>) -> Connection {
     }
 }
 
+/// The sign-in the header's Log in sends: the stored map reused, and the normal farming radius in
+/// every kingdom. The radius matters: on login the session deletes every stored tower outside it
+/// (`prune_rbc_targets_outside_radius`), so a radius of 0 wipes the account's towers
+/// ([problem 55](../../../docs/problems/55.md)).
+pub(crate) fn sign_in_request(
+    summary: &empire_core::store::AccountSummary,
+    password: &Secret,
+) -> ControlResult<InitializeAccountRequest> {
+    let world = trusted_server_name(&summary.endpoint, &summary.server_header)
+        .ok_or_else(|| ControlError::new("this account's world is not one OpenAuto can sign in to"))?;
+    let server: GameServer =
+        serde_json::from_value(serde_json::Value::from(world)).map_err(|error| ControlError::new(error.to_string()))?;
+    Ok(InitializeAccountRequest {
+        server,
+        username: summary.player_name.clone(),
+        password: password.expose().to_owned(),
+        portal_account_id: None,
+        // Empty `kingdom_scans` applies this radius to every kingdom, as the window does by default.
+        scan_radius: crate::direct::default_scan_radius(),
+        kingdom_scans: Vec::new(),
+        reuse_existing_map: true,
+    })
+}
+
+/// A bot counts as running only while the account has a session to run it in.
+pub(crate) fn shown_running(connection: &Connection, stored_running: bool) -> bool {
+    stored_running && matches!(connection, Connection::Ready | Connection::Connecting)
+}
+
 impl DaemonControl {
     async fn connection(&self, account_id: &str) -> Connection {
         connection(self.state.sessions.status(account_id).await.as_ref())
@@ -72,19 +101,7 @@ impl DaemonControl {
             .into_iter()
             .find(|account| account.account_id == account_id)
             .ok_or_else(|| ControlError::new("this account is not initialised on this computer"))?;
-        let world = trusted_server_name(&summary.endpoint, &summary.server_header)
-            .ok_or_else(|| ControlError::new("this account's world is not one OpenAuto can sign in to"))?;
-        let server: GameServer =
-            serde_json::from_value(serde_json::Value::from(world)).map_err(|error| ControlError::new(error.to_string()))?;
-        let request = InitializeAccountRequest {
-            server,
-            username: summary.player_name,
-            password: password.expose().to_owned(),
-            portal_account_id: None,
-            scan_radius: 0,
-            kingdom_scans: Vec::new(),
-            reuse_existing_map: true,
-        };
+        let request = sign_in_request(&summary, &password)?;
         let _accepted = crate::initialize_account(State(self.state.clone()), Json(request)).await.map_err(refused)?;
         Ok(())
     }
@@ -143,10 +160,13 @@ impl Control for DaemonControl {
             .map_err(storage)?
             .into_iter()
             .find(|mode| canonical_account_id(&mode.account_id) == account_id);
+        let connection = self.connection(&account_id).await;
+        // `running` stays 1 in the database across a service restart, but nothing attacks
+        // without a session: an offline account's bot is shown as off, so Start is offered.
         Ok(AccountStatus {
-            connection: self.connection(&account_id).await,
             assigned_bot: assignment.as_ref().map(|mode| mode.mode_id),
-            running: assignment.is_some_and(|mode| mode.running),
+            running: shown_running(&connection, assignment.is_some_and(|mode| mode.running)),
+            connection,
         })
     }
 
@@ -217,6 +237,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_discord_sign_in_keeps_the_farming_radius_so_no_tower_is_pruned() {
+        let summary = empire_core::store::AccountSummary {
+            account_id: "ventrilo".into(),
+            player_name: "Ventrilo".into(),
+            endpoint: "wss://ep-live-us1-game.goodgamestudios.com/".into(),
+            server_header: "EmpireEx_21".into(),
+            initialized_at_ms: Some(1),
+            castle_count: 5,
+            commander_count: 12,
+            rbc_count: 900,
+            kingdom_health: Vec::new(),
+        };
+        let request = sign_in_request(&summary, &Secret::new("pw")).unwrap();
+        assert_eq!(request.scan_radius, 50);
+        assert!(request.kingdom_scans.is_empty(), "empty plan = the radius in every kingdom");
+        assert!(request.reuse_existing_map);
+        let settings = empire_core::session::SessionSettings { map_scan_radius: request.scan_radius, ..Default::default() };
+        for kingdom in [0, 1, 2, 3, 4] {
+            assert_eq!(settings.kingdom_radius(kingdom), 50, "kingdom {kingdom}");
+        }
+    }
+
     async fn control() -> DaemonControl {
         let store = empire_core::store::Store::open("sqlite::memory:").await.unwrap();
         DaemonControl {
@@ -245,6 +288,15 @@ mod tests {
         let control = control().await;
         let error = control.start_attack_bot("ventrilo", 1, Some(Secret::new("pw"))).await.unwrap_err();
         assert!(control.state.sessions.status("ventrilo").await.is_none(), "no session was opened: {error}");
+    }
+
+    #[test]
+    fn a_bot_left_running_without_a_session_reads_as_off() {
+        assert!(!shown_running(&Connection::Offline, true), "after a service restart: offer Start, not Stop");
+        assert!(!shown_running(&Connection::Failed("x".into()), true));
+        assert!(shown_running(&Connection::Ready, true));
+        assert!(shown_running(&Connection::Connecting, true));
+        assert!(!shown_running(&Connection::Ready, false));
     }
 
     #[tokio::test]
