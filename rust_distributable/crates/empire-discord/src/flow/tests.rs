@@ -94,7 +94,17 @@ impl Drop for Harness {
     }
 }
 
+/// Account linking switched on: the flow the first tests were written for.
 fn harness(name: &str, accounts: &[(&str, Connection)]) -> Harness {
+    harness_mode(name, accounts, true)
+}
+
+/// Central command: every account of the database, no linking (the default).
+fn central(name: &str, accounts: &[(&str, Connection)]) -> Harness {
+    harness_mode(name, accounts, false)
+}
+
+fn harness_mode(name: &str, accounts: &[(&str, Connection)], linking: bool) -> Harness {
     let fake = Fake::default();
     for (id, connection) in accounts {
         fake.0.lock().unwrap().accounts.insert((*id).into(), (connection.clone(), None, false));
@@ -103,7 +113,8 @@ fn harness(name: &str, accounts: &[(&str, Connection)]) -> Harness {
     let _ = std::fs::remove_dir_all(&dir);
     let access = AccessConfig { user_ids: vec![OWNER], ..AccessConfig::default() };
     let flow = Flow::new(fake, MemorySecrets::default(), access, RecencyFile::new(dir.join("discord_state.json")))
-        .with_clock(now);
+        .with_clock(now)
+        .with_linking(linking);
     Harness { flow, dir }
 }
 
@@ -277,4 +288,55 @@ async fn slow_presses_are_deferred() {
     assert!(Flow::<Fake, MemorySecrets>::is_slow(&press(Action::Start { account_id: "a".into(), bot_id: 1 })));
     assert!(!Flow::<Fake, MemorySecrets>::is_slow(&press(Action::Setup)));
     assert!(!Flow::<Fake, MemorySecrets>::is_slow(&Input::Command));
+}
+
+// ---------------------------------------------------------------------------
+// central command (account linking asleep, the default)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn central_command_lists_every_account_with_no_setup_most_recent_first() {
+    let h = central("central-home", &[("ventrilo", Connection::Ready), ("pingpoko", Connection::Ready)]);
+    let home = panel(h.flow.handle(&owner(), Input::Command).await);
+    assert!(!actions(&home).contains(&Action::Setup), "no setup or Add account");
+    assert_eq!(dropdown_values(&home, &Action::PickAccount), ["pingpoko", "ventrilo"], "never used: database order");
+    h.flow.handle(&owner(), press(Action::Start { account_id: "ventrilo".into(), bot_id: 1 })).await;
+    let home = panel(h.flow.handle(&owner(), Input::Command).await);
+    assert_eq!(dropdown_values(&home, &Action::PickAccount), ["ventrilo", "pingpoko"]);
+    assert_eq!(h.flow.control.0.lock().unwrap().starts, [("ventrilo".into(), 1, None)], "connected: no password needed");
+}
+
+#[tokio::test]
+async fn central_command_asks_for_a_password_once_when_a_sign_in_needs_one() {
+    let h = central("central-password", &[("ventrilo", Connection::Offline)]);
+    let home = panel(h.flow.handle(&owner(), Input::Command).await);
+    let save = Action::SavePassword { account_id: "ventrilo".into() };
+    assert!(actions(&home).contains(&save), "{:?}", actions(&home));
+
+    let refused = panel(h.flow.handle(&owner(), press(Action::Start { account_id: "ventrilo".into(), bot_id: 2 })).await);
+    assert!(refused.content.contains("press Save password"), "{}", refused.content);
+    assert!(h.flow.control.0.lock().unwrap().starts.is_empty());
+
+    assert!(matches!(h.flow.handle(&owner(), press(save.clone())).await, Reply::Modal(_)));
+    let saved = panel(h.flow.handle(&owner(), submit("ventrilo", "pw")).await);
+    assert!(saved.content.contains("Password saved"), "no Confirm step: {}", saved.content);
+    assert!(!actions(&saved).contains(&save), "offered only while no password is kept");
+
+    h.flow.handle(&owner(), press(Action::Start { account_id: "ventrilo".into(), bot_id: 2 })).await;
+    assert_eq!(h.flow.control.0.lock().unwrap().starts, [("ventrilo".into(), 2, Some("pw".into()))]);
+}
+
+#[tokio::test]
+async fn central_command_refuses_an_account_not_in_the_database() {
+    let h = central("central-unknown", &[("ventrilo", Connection::Ready)]);
+    h.flow.handle(&owner(), press(Action::Start { account_id: "ghost".into(), bot_id: 1 })).await;
+    assert!(h.flow.control.0.lock().unwrap().starts.is_empty());
+}
+
+#[tokio::test]
+async fn central_command_with_an_empty_database_says_so() {
+    let h = central("central-empty", &[]);
+    let home = panel(h.flow.handle(&owner(), Input::Command).await);
+    assert!(home.content.contains("no initialised accounts"), "{}", home.content);
+    assert!(actions(&home).is_empty());
 }

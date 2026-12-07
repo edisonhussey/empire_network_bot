@@ -23,6 +23,8 @@ pub enum Action {
     PickBot { account_id: String },
     Start { account_id: String, bot_id: i64 },
     Stop { account_id: String },
+    /// Central command: opens the password form for one account, its username filled in.
+    SavePassword { account_id: String },
 }
 
 pub const USERNAME_FIELD: &str = "username";
@@ -39,6 +41,7 @@ impl Action {
             Self::PickBot { account_id } => format!("{PREFIX}:bot:{account_id}"),
             Self::Start { account_id, bot_id } => format!("{PREFIX}:start:{account_id}:{bot_id}"),
             Self::Stop { account_id } => format!("{PREFIX}:stop:{account_id}"),
+            Self::SavePassword { account_id } => format!("{PREFIX}:pw:{account_id}"),
         }
     }
 
@@ -54,6 +57,7 @@ impl Action {
             "acct" => Self::PickAccount,
             "bot" => Self::PickBot { account_id: account(argument)? },
             "stop" => Self::Stop { account_id: account(argument)? },
+            "pw" => Self::SavePassword { account_id: account(argument)? },
             "start" => {
                 let (account_id, bot) = argument.rsplit_once(':')?;
                 Self::Start { account_id: account(account_id)?, bot_id: bot.parse().ok()? }
@@ -84,6 +88,7 @@ mod tests {
             Action::PickBot { account_id: "ventrilo".into() },
             Action::Start { account_id: "furox_2022".into(), bot_id: 12 },
             Action::Stop { account_id: "ventrilo".into() },
+            Action::SavePassword { account_id: "ventrilo".into() },
         ];
         for action in actions {
             assert_eq!(Action::decode(&action.encode()), Some(action.clone()), "{action:?}");

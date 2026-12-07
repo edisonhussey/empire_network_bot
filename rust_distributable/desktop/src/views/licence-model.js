@@ -6,6 +6,7 @@ export function planLabel(data, now = Date.now()) {
   const licence = data?.licence;
   if (!licence) return "No licence";
   if (!licence.valid) return licence.reason === "licence has expired" ? "Expired" : "Unusable";
+  if (licence.stage === "owner") return "Owner";
   const remaining = Math.max(0, licence.expires_at * 1000 - now);
   if (remaining <= 0) return "Expired";
   const days = Math.floor(remaining / 86400000);
@@ -19,6 +20,7 @@ export function licenceState(data) {
   const castle = data?.main_castle ? ` with its main castle at ${data.main_castle[0]}:${data.main_castle[1]}` : "";
   if (!licence) return `This account has no licence. Drop one issued for ${data?.server || "its server"}${castle}.`;
   if (!licence.valid) return `This account's licence is unusable (${licence.reason || "invalid"}). Drop a new one to replace it.`;
+  if (licence.stage === "owner") return "Owner mode: this computer holds the issuer key, so no licence is needed.";
   if (licence.stage === "unactivated") return "Installed. It is bound to this account at its next login.";
   return "Active for this account.";
 }

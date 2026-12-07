@@ -48,6 +48,7 @@ pub fn spawn<C: Control>(data_dir: &Path, control: C) -> Result<tokio::task::Joi
         secrets::Keychain,
         config.access.clone(),
         recency::RecencyFile::new(&config.state_path),
-    );
+    )
+    .with_linking(config.account_linking);
     Ok(tokio::spawn(gateway::run(config, flow)))
 }

@@ -39,6 +39,11 @@ struct FileConfig {
     /// Register `/openauto` in this server only (shows up at once); otherwise globally.
     #[serde(default)]
     command_guild_id: Option<u64>,
+    /// Asleep for now (false): this computer is central command, every account in its database is
+    /// listed. True brings back per-account linking (username + password, Confirm) for when other
+    /// people verify through Discord.
+    #[serde(default)]
+    account_linking: bool,
 }
 
 const fn enabled_by_default() -> bool {
@@ -51,6 +56,8 @@ pub struct DiscordConfig {
     pub token: String,
     pub access: AccessConfig,
     pub command_guild_id: Option<u64>,
+    /// See `FileConfig::account_linking`; false = central command.
+    pub account_linking: bool,
     /// Recently used accounts and bots, and which accounts are linked.
     pub state_path: PathBuf,
 }
@@ -62,6 +69,7 @@ impl std::fmt::Debug for DiscordConfig {
             .field("token", &"***")
             .field("access", &self.access)
             .field("command_guild_id", &self.command_guild_id)
+            .field("account_linking", &self.account_linking)
             .field("state_path", &self.state_path)
             .finish()
     }
@@ -110,6 +118,7 @@ pub fn resolve(file: Option<&str>, env_token: Option<&str>, state_path: PathBuf)
             token: None,
             access: AccessConfig::default(),
             command_guild_id: None,
+            account_linking: false,
         },
         None => return Err(NotStarted::NotConfigured),
     };
@@ -120,7 +129,13 @@ pub fn resolve(file: Option<&str>, env_token: Option<&str>, state_path: PathBuf)
         .map(str::to_owned)
         .or_else(|| parsed.token.map(|token| token.trim().to_owned()).filter(|token| !token.is_empty()))
         .ok_or(NotStarted::NoToken)?;
-    Ok(DiscordConfig { token, access: parsed.access, command_guild_id: parsed.command_guild_id, state_path })
+    Ok(DiscordConfig {
+        token,
+        access: parsed.access,
+        command_guild_id: parsed.command_guild_id,
+        account_linking: parsed.account_linking,
+        state_path,
+    })
 }
 
 #[cfg(test)]
@@ -141,6 +156,12 @@ mod tests {
         let config = resolve(Some(r#"{"token":"file","access":{"user_ids":[42]}}"#), Some(" env "), state()).unwrap();
         assert_eq!(config.token, "env");
         assert_eq!(config.access.user_ids, vec![42]);
+    }
+
+    #[test]
+    fn account_linking_sleeps_unless_switched_on() {
+        assert!(!resolve(Some(r#"{"token":"t"}"#), None, state()).unwrap().account_linking);
+        assert!(resolve(Some(r#"{"token":"t","account_linking":true}"#), None, state()).unwrap().account_linking);
     }
 
     #[test]

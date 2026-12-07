@@ -60,6 +60,9 @@ pub struct Flow<C, S> {
     /// Accounts with a start or stop under way, so a double press does not run twice.
     busy: Mutex<HashSet<String>>,
     clock: fn() -> i64,
+    /// Per-account linking (username + password, Confirm). Asleep by default: this computer is
+    /// central command and every account in its database is listed (`config::FileConfig::account_linking`).
+    linking: bool,
 }
 
 fn system_now_ms() -> i64 {
@@ -78,7 +81,14 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
             pending: Mutex::new(HashMap::new()),
             busy: Mutex::new(HashSet::new()),
             clock: system_now_ms,
+            linking: false,
         }
+    }
+
+    /// Switch per-account linking on (for when other people verify through Discord).
+    pub fn with_linking(mut self, linking: bool) -> Self {
+        self.linking = linking;
+        self
     }
 
     #[cfg(test)]
@@ -133,20 +143,27 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
 
     async fn press(&self, caller: &Caller, action: Action, value: Option<String>) -> Reply {
         let panel = match action {
-            Action::Setup => return Reply::Modal(views::link_modal()),
+            Action::Setup => return Reply::Modal(views::link_modal(None)),
+            Action::SavePassword { account_id } => return Reply::Modal(views::link_modal(Some(&account_id))),
             Action::LinkSubmit => return Reply::Ignore,
             Action::Confirm => self.confirm(caller).await,
             Action::Cancel => {
                 self.pending.lock().unwrap().remove(&caller.user_id);
                 self.home(None).await
             }
-            Action::PickAccount => match value.filter(|id| self.recency.lock().unwrap().is_linked(id)) {
-                Some(account_id) => {
-                    self.remember(|data, now| data.touch_account(&account_id, now));
-                    self.account_panel(&account_id, None, None).await
+            Action::PickAccount => {
+                let usable = match value {
+                    Some(id) if self.usable(&id).await => Some(id),
+                    _ => None,
+                };
+                match usable {
+                    Some(account_id) => {
+                        self.touch_account(&account_id);
+                        self.account_panel(&account_id, None, None).await
+                    }
+                    None => self.home(Some("That account cannot be used here.")).await,
                 }
-                None => self.home(Some("That account is not linked.")).await,
-            },
+            }
             Action::PickBot { account_id } => {
                 let bot = value.and_then(|value| value.parse().ok());
                 self.account_panel(&account_id, bot, None).await
@@ -157,13 +174,40 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
         Reply::Update(panel)
     }
 
-    /// The first screen: the most recently used linked account, or the first-time setup.
+    /// The first screen: the most recently used account, or (linking) the first-time setup.
     async fn home(&self, notice: Option<&str>) -> Panel {
-        let first = self.recency.lock().unwrap().accounts_by_recency().into_iter().next();
-        match first {
+        let known = self.control.accounts().await.unwrap_or_default();
+        match self.account_order(&known).into_iter().next() {
             Some(account_id) => self.account_panel(&account_id, None, notice).await,
-            None => views::welcome(notice),
+            None if self.linking => views::welcome(notice),
+            None => views::no_accounts(notice),
         }
+    }
+
+    /// The accounts the menus offer, most recently used first: the linked ones, or (central
+    /// command) every initialised account in the database.
+    fn account_order(&self, known: &[AccountInfo]) -> Vec<String> {
+        let recency = self.recency.lock().unwrap();
+        if self.linking {
+            return recency.accounts_by_recency();
+        }
+        let mut ids: Vec<String> = known.iter().map(|account| account.account_id.clone()).collect();
+        recency.order_accounts(&mut ids, String::as_str);
+        ids
+    }
+
+    /// Whether Discord may act on this account.
+    async fn usable(&self, account_id: &str) -> bool {
+        if self.linking {
+            return self.recency.lock().unwrap().is_linked(account_id);
+        }
+        self.control.accounts().await.is_ok_and(|known| known.iter().any(|account| account.account_id == account_id))
+    }
+
+    /// Record a use (central command records any account; linking only linked ones).
+    fn touch_account(&self, account_id: &str) {
+        let linking = self.linking;
+        self.remember(|data, now| if linking { data.touch_account(account_id, now) } else { data.link(account_id, now) });
     }
 
     /// The account a typed username names: its canonical id or its in-game name, any case.
@@ -182,6 +226,16 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
             return views::link_failed("Both the username and the password are needed.");
         }
         match self.find_account(&username).await {
+            // Central command: the account is already this computer's; save the password, no Confirm.
+            Ok(Some(account)) if !self.linking => {
+                let account_id = account.account_id.clone();
+                if let Err(error) = self.secrets.save(&account_id, &password).await {
+                    return views::link_failed(&format!("Could not save the password: {error}"));
+                }
+                self.touch_account(&account_id);
+                let notice = format!("Password saved for **{}**. Nothing was connected.", account.player_name);
+                self.account_panel(&account_id, None, Some(&notice)).await
+            }
             Ok(Some(account)) => {
                 let panel = views::confirm_link(&account);
                 let at_ms = (self.clock)();
@@ -211,18 +265,16 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
     }
 
     async fn start(&self, account_id: &str, bot_id: i64) -> Panel {
-        if !self.recency.lock().unwrap().is_linked(account_id) {
-            return self.home(Some("That account is not linked.")).await;
+        if !self.usable(account_id).await {
+            return self.home(Some("That account cannot be used here.")).await;
         }
         let Some(_guard) = BusyGuard::take(&self.busy, account_id) else {
             return self.account_panel(account_id, Some(bot_id), Some("A start or stop is already under way.")).await;
         };
         let notice = match self.try_start(account_id, bot_id).await {
             Ok(None) => {
-                self.remember(|data, now| {
-                    data.touch_account(account_id, now);
-                    data.touch_bot(bot_id, now);
-                });
+                self.touch_account(account_id);
+                self.remember(|data, now| data.touch_bot(bot_id, now));
                 "✅ Attack bot started.".to_owned()
             }
             Ok(Some(already)) => already,
@@ -241,7 +293,7 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
         let password = match status.connection {
             Connection::Ready | Connection::Connecting => None,
             Connection::Offline | Connection::Failed(_) => Some(self.secrets.load(account_id).await?.ok_or_else(|| {
-                ControlError::new("no password is stored for this account; link it again with Add account")
+                ControlError::new("the account is signed out and no password is saved; press Save password once")
             })?),
         };
         self.control.start_attack_bot(account_id, bot_id, password).await.map(|()| None)
@@ -259,8 +311,8 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
     }
 
     async fn account_panel(&self, account_id: &str, chosen_bot: Option<i64>, notice: Option<&str>) -> Panel {
-        let linked = self.recency.lock().unwrap().accounts_by_recency();
         let known = self.control.accounts().await.unwrap_or_default();
+        let linked = self.account_order(&known);
         let mut choices = Vec::with_capacity(linked.len());
         let mut info = None;
         for id in &linked {
@@ -282,6 +334,10 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
         self.recency.lock().unwrap().order_bots(&mut bots, |bot| bot.bot_id);
         // A bot already assigned to the account is the natural default when none was picked.
         let chosen_bot = chosen_bot.or(status.assigned_bot);
+        // Central command: offer Save password only when a sign-in would need one and none is kept.
+        let save_password = !self.linking
+            && matches!(status.connection, Connection::Offline | Connection::Failed(_))
+            && matches!(self.secrets.load(account_id).await, Ok(None));
         views::account_panel(&AccountView {
             account_id,
             info: info.as_ref(),
@@ -290,6 +346,8 @@ impl<C: Control, S: SecretStore> Flow<C, S> {
             bots: &bots,
             chosen_bot,
             notice,
+            add_account: self.linking,
+            save_password,
         })
     }
 

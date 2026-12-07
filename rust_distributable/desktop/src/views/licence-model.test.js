@@ -23,3 +23,9 @@ test("a token is found in a file's text or a paste", () => {
   assert.equal(tokenFrom("token: OA2.a.b"), "OA2.a.b");
   assert.equal(tokenFrom("nothing"), "");
 });
+
+test("owner mode says Owner instead of a 70-year countdown", () => {
+  const data = { licence: { valid: true, stage: "owner", expires_at: 4102444800 } };
+  assert.equal(planLabel(data), "Owner");
+  assert.match(licenceState(data), /^Owner mode/);
+});

@@ -39,6 +39,7 @@ Generator); it needs no channel permissions because it only answers its own comm
 | `access.role_ids` | A server member with any of these roles is allowed |
 | `access.guild_administrators` | Members with the server's Administrator permission are allowed |
 | `access.guild_ids` | When not empty, every other server is refused |
+| `account_linking` | Leave out (false): central command, every account of this computer listed. `true`: only accounts linked through Discord (for other users later) |
 | `command_guild_id` | Register `/openauto` in this server only: it appears at once (global registration can take a while) |
 
 Nothing in `access` allows **nobody**; the service log says so at start. An unknown field is refused, so a typo cannot
@@ -47,8 +48,9 @@ silently open or close access.
 ## 3. Start and use
 
 Restart the service (the process_monitor card or `oa web`). The log shows `discord: ready`. In Discord type
-`/openauto` → **Set up account** → username and password of an account already initialised in OpenAuto → **Confirm**
-(links it, connects nothing). Then **Start** / **Stop**.
+`/openauto` → pick the account (every account of this computer is listed) → **Start** / **Stop and log out**. If the
+account is signed out and no password is saved yet, press **Save password** once. (With `"account_linking": true`
+the first time is **Set up account** → username and password → **Confirm** instead.)
 
 ## Files it keeps
 

@@ -49,6 +49,12 @@ impl RecencyData {
         accounts.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
+    /// Order any list of accounts the same way as bots: used ones newest first, then the rest
+    /// in their given order (central command lists every account of the database).
+    pub fn order_accounts<T>(&self, accounts: &mut [T], id: impl Fn(&T) -> &str) {
+        accounts.sort_by_key(|account| std::cmp::Reverse(self.accounts.get(id(account)).copied().unwrap_or(i64::MIN)));
+    }
+
     /// Order any list of bots: used ones newest first, then the never-used in their given order.
     pub fn order_bots<T>(&self, bots: &mut [T], id: impl Fn(&T) -> i64) {
         // A stable sort keeps the library's own (alphabetical) order among equals.
@@ -118,6 +124,16 @@ mod tests {
         let mut bots = vec![1, 2, 3, 4];
         data.order_bots(&mut bots, |id| *id);
         assert_eq!(bots, [1, 3, 2, 4]);
+    }
+
+    #[test]
+    fn every_account_can_be_ordered_by_last_use() {
+        let mut data = RecencyData::default();
+        data.link("ventrilo", 5);
+        data.link("pingpoko", 9);
+        let mut accounts = vec!["alpha", "ventrilo", "pingpoko", "beta"];
+        data.order_accounts(&mut accounts, |id| id);
+        assert_eq!(accounts, ["pingpoko", "ventrilo", "alpha", "beta"]);
     }
 
     #[test]

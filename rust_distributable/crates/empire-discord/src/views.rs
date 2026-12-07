@@ -55,6 +55,10 @@ pub struct AccountView<'a> {
     pub chosen_bot: Option<i64>,
     /// One line on top: the result of the last press.
     pub notice: Option<&'a str>,
+    /// Offer "Add account" (account linking only).
+    pub add_account: bool,
+    /// Offer "Save password" (central command, signed out, no password in the Keychain yet).
+    pub save_password: bool,
 }
 
 fn button(action: &Action, label: &str, style: ButtonStyle) -> Component {
@@ -131,8 +135,16 @@ pub fn welcome(notice: Option<&str>) -> Panel {
     Panel { content, components: vec![row(vec![button(&Action::Setup, "Set up account", ButtonStyle::Primary)])] }
 }
 
-/// The username and password form. The password never appears in the channel.
-pub fn link_modal() -> Modal {
+/// No account in this computer's database (central command).
+pub fn no_accounts(notice: Option<&str>) -> Panel {
+    let mut content = notice.map(|notice| format!("{notice}\n\n")).unwrap_or_default();
+    content.push_str("**OpenAuto remote control**\nThere are no initialised accounts on this computer. Initialise one in OpenAuto first.");
+    Panel { content, components: Vec::new() }
+}
+
+/// The username and password form. The password never appears in the channel. `username`
+/// fills the first field (Save password for a known account).
+pub fn link_modal(username: Option<&str>) -> Modal {
     #[allow(deprecated)] // `TextInput::label` is replaced by the `Label` wrapper used here.
     let input = |custom_id: &str, placeholder: &str, max: u16| TextInput {
         custom_id: custom_id.to_owned(),
@@ -143,7 +155,7 @@ pub fn link_modal() -> Modal {
         placeholder: Some(placeholder.to_owned()),
         required: Some(true),
         style: TextInputStyle::Short,
-        value: None,
+        value: (custom_id == USERNAME_FIELD).then(|| username.map(str::to_owned)).flatten(),
     };
     let labelled = |label: &str, description: &str, input: TextInput| {
         Component::Label(Label {
@@ -155,7 +167,7 @@ pub fn link_modal() -> Modal {
     };
     Modal {
         custom_id: Action::LinkSubmit.encode(),
-        title: "Link an OpenAuto account".to_owned(),
+        title: if username.is_some() { "Save the account's password" } else { "Link an OpenAuto account" }.to_owned(),
         components: vec![
             labelled(
                 "Username",
@@ -277,20 +289,40 @@ pub fn account_panel(view: &AccountView<'_>) -> Panel {
                     options,
                 )]));
             }
-            components.push(row(vec![
-                button(
-                    &Action::Start { account_id: view.account_id.to_owned(), bot_id: chosen },
-                    &clip(&format!("Start {}", bot_name(chosen)), 80),
-                    ButtonStyle::Success,
-                ),
-                button(&Action::Setup, "Add account", ButtonStyle::Secondary),
-            ]));
+            let mut buttons = vec![button(
+                &Action::Start { account_id: view.account_id.to_owned(), bot_id: chosen },
+                &clip(&format!("Start {}", bot_name(chosen)), 80),
+                ButtonStyle::Success,
+            )];
+            buttons.extend(extra_buttons(view));
+            components.push(row(buttons));
         }
     }
     if chosen.is_none() {
-        components.push(row(vec![button(&Action::Setup, "Add account", ButtonStyle::Secondary)]));
+        let buttons = extra_buttons(view);
+        if !buttons.is_empty() {
+            components.push(row(buttons));
+        }
+    }
+    if view.save_password {
+        lines.push("No password is saved for this account: save it once so Start can sign in.".to_owned());
     }
     Panel { content: lines.join("\n"), components }
+}
+
+fn extra_buttons(view: &AccountView<'_>) -> Vec<Component> {
+    let mut buttons = Vec::new();
+    if view.save_password {
+        buttons.push(button(
+            &Action::SavePassword { account_id: view.account_id.to_owned() },
+            "Save password",
+            ButtonStyle::Primary,
+        ));
+    }
+    if view.add_account {
+        buttons.push(button(&Action::Setup, "Add account", ButtonStyle::Secondary));
+    }
+    buttons
 }
 
 /// Every interactive id on a panel, in order; what the tests read.
@@ -354,7 +386,17 @@ mod tests {
     }
 
     fn view<'a>(info: &'a AccountInfo, status: &'a AccountStatus, bots: &'a [BotInfo]) -> AccountView<'a> {
-        AccountView { account_id: "ventrilo", info: Some(info), status, accounts: &[], bots, chosen_bot: None, notice: None }
+        AccountView {
+            account_id: "ventrilo",
+            info: Some(info),
+            status,
+            accounts: &[],
+            bots,
+            chosen_bot: None,
+            notice: None,
+            add_account: true,
+            save_password: false,
+        }
     }
 
     #[test]
@@ -428,9 +470,28 @@ mod tests {
 
     #[test]
     fn the_modal_asks_for_username_and_password() {
-        let modal = link_modal();
+        let modal = link_modal(None);
         assert_eq!(Action::decode(&modal.custom_id), Some(Action::LinkSubmit));
         assert_eq!(modal.components.len(), 2);
+    }
+
+    #[test]
+    fn central_command_offers_save_password_and_no_add_account() {
+        let (info, status, bots) = (info(), status(false), bots());
+        let mut view = view(&info, &status, &bots);
+        view.add_account = false;
+        view.save_password = true;
+        let panel = account_panel(&view);
+        assert!(actions(&panel).contains(&Action::SavePassword { account_id: "ventrilo".into() }));
+        assert!(!actions(&panel).contains(&Action::Setup));
+    }
+
+    #[test]
+    fn the_password_form_can_come_with_the_username_filled_in() {
+        let modal = link_modal(Some("ventrilo"));
+        let Component::Label(label) = &modal.components[0] else { panic!("label") };
+        let Component::TextInput(input) = label.component.as_ref() else { panic!("input") };
+        assert_eq!(input.value.as_deref(), Some("ventrilo"));
     }
 
     #[test]

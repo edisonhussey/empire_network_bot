@@ -11,10 +11,14 @@ use empire_core::{
 };
 use serde::Serialize;
 
+mod owner;
+
 #[derive(Clone)]
 pub struct LicenceGate {
     store: Store,
     keys: Vec<TrustedPublicKey>,
+    /// Set in owner mode (`owner.rs`): every check passes with these claims.
+    owner: Option<LicenceClaims>,
 }
 
 /// One installed licence as the window shows it. A licence belongs to exactly one
@@ -84,10 +88,23 @@ impl LicenceGate {
         Ok(Self {
             store,
             keys: embedded_keyring().context("embedded licence public key is invalid")?,
+            owner: None,
         })
     }
 
+    /// Owner mode ("central command"): on the computer that holds the issuer key, as
+    /// `<data dir>/owner.json` names it, licence checks sleep. Elsewhere this does nothing.
+    pub fn with_owner_mode(mut self, data_dir: &std::path::Path) -> Self {
+        self.owner = owner::detect(data_dir, &self.keys);
+        self
+    }
+
     pub async fn status(&self) -> LicenceStatus {
+        if let Some(claims) = &self.owner {
+            let mut status = status_from_claims(claims.clone(), None, Vec::new());
+            status.stage = "owner";
+            return status;
+        }
         let checked = match self.checked().await {
             Ok(checked) => checked,
             Err(error) => return invalid_status(error.to_string(), Vec::new()),
@@ -164,6 +181,9 @@ impl LicenceGate {
     /// Normal protected operations require some licence to have made its one-way
     /// transition to an account binding.
     pub async fn require(&self, feature: &str) -> anyhow::Result<LicenceClaims> {
+        if let Some(claims) = &self.owner {
+            return Ok(claims.clone());
+        }
         let activations = self.store.licence_activations().await?;
         let checked = self.checked().await?;
         let mut first_problem = None;
@@ -198,6 +218,9 @@ impl LicenceGate {
         license_id: &str,
         feature: &str,
     ) -> anyhow::Result<LicenceClaims> {
+        if let Some(claims) = &self.owner {
+            return Ok(claims.clone());
+        }
         let checked = self.checked().await?;
         let item = checked
             .into_iter()
@@ -213,6 +236,9 @@ impl LicenceGate {
     /// permanent player id is learned. Any valid licence will do to get that far;
     /// which one applies is decided once the account has authenticated.
     pub async fn require_bootstrap(&self, feature: &str) -> anyhow::Result<LicenceClaims> {
+        if let Some(claims) = &self.owner {
+            return Ok(claims.clone());
+        }
         let checked = self.checked().await?;
         let mut first_problem = None;
         for item in &checked {
@@ -247,6 +273,9 @@ impl LicenceGate {
         server: &str,
         identity: &AccountIdentity,
     ) -> anyhow::Result<LicenceClaims> {
+        if let Some(claims) = &self.owner {
+            return Ok(claims.clone());
+        }
         let server = server.trim().to_ascii_uppercase();
         let checked = self.checked().await?;
         if let Some(activation) = self
@@ -320,6 +349,20 @@ impl LicenceGate {
         player_id: Option<i64>,
         main_castles: &[(i64, i64)],
     ) -> anyhow::Result<Option<AccountLicence>> {
+        if let Some(claims) = &self.owner {
+            return Ok(Some(AccountLicence {
+                license_id: claims.license_id.clone(),
+                subject: claims.subject.clone(),
+                valid: true,
+                reason: None,
+                stage: "owner",
+                tier: Some(claims.tier.clone()),
+                features: claims.features.clone(),
+                revision: 0,
+                expires_at: claims.expires_at,
+                remaining_seconds: claims.expires_at.saturating_sub(now_epoch()),
+            }));
+        }
         let server = server.trim().to_ascii_uppercase();
         let checked = self.checked().await?;
         let bound = match player_id {
@@ -423,6 +466,9 @@ impl LicenceGate {
         player_id: i64,
         feature: &str,
     ) -> anyhow::Result<LicenceClaims> {
+        if let Some(claims) = &self.owner {
+            return Ok(claims.clone());
+        }
         let activation = self
             .store
             .licence_activation_for_player(&server.trim().to_ascii_uppercase(), player_id)
@@ -628,6 +674,7 @@ mod tests {
                 key_id: "test-key".to_owned(),
                 key: signing.verifying_key(),
             }],
+            owner: None,
         };
         (gate, signing)
     }
@@ -786,6 +833,7 @@ mod tests {
                 key_id: "test-key".to_owned(),
                 key: signing.verifying_key(),
             }],
+            owner: None,
         };
         gate.activate(&stage_zero_token(&signing, now_epoch()))
             .await

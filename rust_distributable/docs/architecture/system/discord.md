@@ -36,7 +36,19 @@ message reading. Twilight is split into small crates, runs one shard with **no i
 so no privileged intent has to be switched on in the developer portal) and holds almost no memory. poise would add a
 framework whose prefix commands, cache and context types this bot never uses.
 
-## The flow
+## Two modes: central command (now) and account linking (asleep)
+
+**Central command** is the default (`"account_linking": false` or absent). This computer is the command centre and the
+bot serves its owner only (the allowlist is the owner's Discord user id): every initialised account in the database is
+listed, most recently used first, with no setup step. A Start that needs a sign-in uses the password saved in the
+Keychain; when none is saved, the panel offers **Save password** (the form with the username filled in), which saves
+it without a Confirm step. A connected account starts without any password.
+
+**Account linking** (`"account_linking": true`) is kept, tested and asleep, for when other people verify through
+Discord: only accounts linked with username + password and **Confirm** are listed, and the welcome screen and
+**Add account** come back. A later access-token check for those people would sit in `access.rs` next to the allowlist.
+
+## The flow (account linking; central command skips the first three screens)
 
 | Screen | Shown when | Offers |
 | --- | --- | --- |

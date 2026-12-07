@@ -241,7 +241,7 @@ pub async fn serve(config: DaemonConfig) -> anyhow::Result<()> {
     let store = Store::open(&database_url).await?;
     store.reconcile_stored_attack_returns().await?;
     let state = AppState {
-        licence: licence::LicenceGate::new(store.clone())?,
+        licence: licence::LicenceGate::new(store.clone())?.with_owner_mode(&data_dir),
         store,
         sessions: sessions::Sessions::default(),
         relay_transport: Arc::new(RwLock::new(None)),
