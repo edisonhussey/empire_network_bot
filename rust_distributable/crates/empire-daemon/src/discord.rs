@@ -146,8 +146,11 @@ impl Control for DaemonControl {
 
     async fn attack_bots(&self) -> ControlResult<Vec<BotInfo>> {
         let modes = self.state.store.modes().await.map_err(storage)?;
+        // Standalone attack bots only: one that carries a support object (a resource or
+        // recruit side) is a combination with its own options, which Discord does not offer.
         Ok(modes
             .into_iter()
+            .filter(|mode| mode.support_bot_id.is_none())
             .map(|mode| BotInfo { bot_id: mode.mode_id, name: mode.name, commander_count: mode.commander_count })
             .collect())
     }
@@ -174,6 +177,9 @@ impl Control for DaemonControl {
 
     async fn start_attack_bot(&self, account_id: &str, bot_id: i64, password: Option<Secret>) -> ControlResult<()> {
         let account_id = canonical_account_id(account_id);
+        if !self.attack_bots().await?.iter().any(|bot| bot.bot_id == bot_id) {
+            return Err(ControlError::new("Discord starts standalone attack bots only"));
+        }
         plans::require_plans(&self.state).await.map_err(refused)?;
         match self.connection(&account_id).await {
             Connection::Ready => {}
@@ -189,6 +195,10 @@ impl Control for DaemonControl {
             .await
             .map_err(refused)?;
         plans::reset_safety_for_manual_start(&self.state, &account_id).await.map_err(refused)?;
+        // Standalone: a recruit or resource bot left on from the window does not ride along.
+        let now = now_ms();
+        self.state.store.stop_account_recruit_bot(&account_id, now).await.map_err(storage)?;
+        self.state.store.stop_account_resource_bot(&account_id, now).await.map_err(storage)?;
         self.state
             .store
             .subscribe_account_mode(&account_id, bot_id, true, now_ms())
@@ -290,6 +300,18 @@ mod tests {
         );
         assert!(control.accounts().await.unwrap().is_empty());
         assert!(control.attack_bots().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_standalone_attack_bots_are_offered_or_started() {
+        let control = control().await;
+        let store = &control.state.store;
+        let alone = store.create_mode_with_support("alone", &[], None, 1).await.unwrap();
+        let combo = store.create_mode_with_support("with resource", &[], Some(1), 1).await.unwrap();
+        let ids: Vec<i64> = control.attack_bots().await.unwrap().iter().map(|bot| bot.bot_id).collect();
+        assert_eq!(ids, vec![alone]);
+        let error = control.start_attack_bot("ventrilo", combo, None).await.unwrap_err();
+        assert!(error.to_string().contains("standalone"), "{error}");
     }
 
     #[tokio::test]

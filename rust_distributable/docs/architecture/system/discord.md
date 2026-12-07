@@ -65,6 +65,10 @@ Discord: only accounts linked with username + password and **Confirm** are liste
   a signed-out or failed one is signed in with the stored password first, then waited for (up to 3 minutes, only a
   `Failed` phase ends the wait early because the supervisor retries a dropped socket). The panel shows "Starting…"
   meanwhile (deferred response, then edits: Discord allows 15 minutes).
+* **Standalone attack bots only.** The bot dropdown lists attack bots with no support object; one that carries a
+  resource or recruit side is a combination with its own options and is not offered (Start refuses its id too).
+  Start also switches the account's recruit and resource bots off, so only the attack bot runs. Every combination
+  stays a window choice; offering them in Discord would mean hundreds of entries.
 * **Stop** switches the attack bot off **and logs the account out**, exactly as the window's Log out: the session ends and is not reconnected, and the account's other bots go off with it. The next Start signs in again from the Keychain.
 * A double press is ignored while a start or stop for the same account is under way.
 * Ids are stateless (`oa:start:<account>:<bot>`), so a panel posted before a restart still works. The only state in
